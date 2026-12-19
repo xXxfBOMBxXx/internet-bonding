@@ -57,6 +57,19 @@ systemctl status internet-bonding
 
 The service runs as a restricted dynamic system user and listens only on
 loopback. View its logs with `journalctl -u internet-bonding`.
+If startup fails, check `journalctl -u internet-bonding -b` and confirm that
+the system has an active IPv4 network interface with `ip -4 addr`.
+
+To run the Linux binary without installing the service:
+
+```sh
+make build VERSION=1.0.0
+./dist/internet-bonding -version
+./dist/internet-bonding
+```
+
+Keep the process running and configure the application using the SOCKS5
+address above. Press Ctrl+C to stop it.
 
 ### Run from source
 
@@ -112,8 +125,14 @@ user's control, the client cannot provide genuine single-flow bonding. Future
 milestones should add explicit path pinning and health checks, then a secure,
 documented client/relay protocol before claiming single-flow acceleration.
 
-## Development
+## Development and CI
 
 ```sh
-go test ./...
+make test
 ```
+
+GitHub Actions runs race-enabled tests, static analysis, a Windows
+cross-compile, and builds and verifies the Linux release packages. Pushing a
+`v*` tag also publishes the generated release assets automatically.
+The packaged Linux binaries are started in CI and tested with a SOCKS5 echo
+connection over a discovered IPv4 path.
