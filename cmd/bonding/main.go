@@ -2,6 +2,7 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"log"
 	"net"
 	"time"
@@ -9,11 +10,18 @@ import (
 	"github.com/xXxfBOMBxXx/internet-bonding/internal/bonding"
 )
 
+var version = "dev"
+
 func main() {
 	listenAddress := flag.String("listen", "127.0.0.1:1080", "loopback address for the SOCKS5 proxy")
 	refreshInterval := flag.Duration("refresh", 5*time.Second, "network interface refresh interval")
+	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 
+	if *showVersion {
+		fmt.Println(version)
+		return
+	}
 	if *refreshInterval <= 0 {
 		log.Fatal("refresh interval must be greater than zero")
 	}

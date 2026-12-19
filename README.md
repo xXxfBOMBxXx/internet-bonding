@@ -1,9 +1,9 @@
 # Internet Bonding
 
-A cross-platform (Windows and Debian) client that exposes a local SOCKS5 proxy
-and distributes new TCP connections across available IPv4 network interfaces.
-The first milestone is a small, dependency-free Go implementation focused on
-correctness and a clearly stated capability boundary.
+A cross-platform (Windows, Debian, and Zorin OS) client that exposes a local
+SOCKS5 proxy and distributes new TCP connections across available IPv4 network
+interfaces. The first milestone is a small, dependency-free Go implementation
+focused on correctness and a clearly stated capability boundary.
 
 ## What this version does
 
@@ -12,7 +12,7 @@ correctness and a clearly stated capability boundary.
   connections between them.
 - Refreshes the interface list every five seconds by default.
 - Resolves SOCKS domain targets locally and forwards TCP traffic bidirectionally.
-- Builds from the same source on Windows and Debian.
+- Builds from the same source on Windows and Linux (including Debian and Zorin OS).
 
 Select the proxy in an application that supports SOCKS5:
 
@@ -21,7 +21,46 @@ Host: 127.0.0.1
 Port: 1080
 ```
 
-Run it with Go 1.22 or newer:
+### Windows
+
+Build the portable executable with Go 1.22 or newer:
+
+```powershell
+New-Item -ItemType Directory -Force .\dist
+$env:CGO_ENABLED = "0"
+go build -trimpath -o .\dist\internet-bonding-windows-amd64.exe .\cmd\bonding
+```
+
+Run it from PowerShell or Command Prompt, keep it running while using the
+proxy, and press Ctrl+C to stop it. Confirm the binary version with:
+
+```powershell
+.\dist\internet-bonding-windows-amd64.exe -version
+```
+
+### Debian and Zorin OS
+
+Build a `.deb` package for `amd64` or `arm64` on a system with Go and `dpkg-deb`:
+
+```sh
+sh ./scripts/build-deb.sh 1.0.0 amd64
+sh ./scripts/build-deb.sh 1.0.0 arm64
+```
+
+Install the matching package and start the included systemd service:
+
+```sh
+sudo apt install ./dist/internet-bonding_1.0.0_amd64.deb
+sudo systemctl enable --now internet-bonding
+systemctl status internet-bonding
+```
+
+The service runs as a restricted dynamic system user and listens only on
+loopback. View its logs with `journalctl -u internet-bonding`.
+
+### Run from source
+
+Install Go 1.22 or newer, then run:
 
 ```sh
 go run ./cmd/bonding
@@ -32,14 +71,31 @@ Optional flags:
 ```text
 -listen 127.0.0.1:1080   SOCKS5 listen address (must be loopback)
 -refresh 5s              interface refresh interval
+-version                 print version and exit
 ```
 
 Build binaries from the repository root:
 
 ```sh
-go build -o bonding ./cmd/bonding
-GOOS=windows GOARCH=amd64 go build -o bonding.exe ./cmd/bonding
+make test
+make windows VERSION=1.0.0
+make debian VERSION=1.0.0
 ```
+
+## Release packages
+
+Build a complete versioned release bundle on Linux with Go, `zip`, `tar`,
+`dpkg-deb`, and `sha256sum` installed:
+
+```sh
+sh ./scripts/build-release.sh 0.1.0
+```
+
+The script creates Windows x64 ZIP, Linux amd64/arm64 tarballs and Debian
+packages, plus a `SHA256SUMS` manifest, under
+`dist/internet-bonding-v0.1.0/`. Review the generated files before publishing;
+the repository is private, so GitHub release downloads are limited to people
+with repository access.
 
 ## Important bonding limitation
 

@@ -1,0 +1,9 @@
+Package: internet-bonding
+Version: @VERSION@
+Section: net
+Priority: optional
+Architecture: @ARCH@
+Maintainer: Internet Bonding Contributors <xXxfBOMBxXx@users.noreply.github.com>
+Description: Local SOCKS5 proxy with multi-interface TCP connection balancing
+ A small cross-platform client that distributes new TCP connections across
+ active IPv4 interfaces and provides a loopback-only SOCKS5 proxy.
