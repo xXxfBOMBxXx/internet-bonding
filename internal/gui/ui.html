@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" href="data:,">
+  <title>Internet Bonding</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font: 16px/1.5 system-ui, sans-serif;
+      background: #10151e;
+      color: #e8edf5;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-width: 320px; }
+    main { width: min(900px, calc(100% - 32px)); margin: 48px auto; }
+    header, .card, .path { border: 1px solid #293445; border-radius: 12px; }
+    header { padding: 28px; background: linear-gradient(130deg, #1d2b40, #17202d); }
+    h1 { margin: 0; font-size: clamp(1.7rem, 5vw, 2.4rem); }
+    h2 { margin: 0 0 16px; font-size: 1.1rem; }
+    p { color: #aab8ca; }
+    .eyebrow { color: #79b8ff; font-size: .8rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; margin: 18px 0; }
+    .card { padding: 22px; background: #171f2b; }
+    .status { display: flex; align-items: center; gap: 10px; font-size: 1.15rem; font-weight: 650; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: #7d8998; }
+    .dot.running { background: #41d392; box-shadow: 0 0 12px #41d39288; }
+    .address { margin: 6px 0 16px; color: #d7e4f5; font-family: ui-monospace, monospace; }
+    button { border: 0; border-radius: 8px; padding: 10px 16px; background: #4a9eff; color: #071321; font: inherit; font-weight: 700; cursor: pointer; }
+    button.stop { background: #344154; color: #e8edf5; }
+    button:disabled { opacity: .55; cursor: wait; }
+    #paths { display: grid; gap: 10px; }
+    .path { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; padding: 12px 14px; background: #121923; }
+    .path span:last-child { color: #79b8ff; font-family: ui-monospace, monospace; }
+    .empty, #message { color: #aab8ca; }
+    #message.error { color: #ff9a9a; }
+    footer { margin-top: 20px; color: #8290a2; font-size: .9rem; }
+    @media (max-width: 500px) { main { margin: 20px auto; } header, .card { padding: 20px; } }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="eyebrow">Local network dashboard</div>
+      <h1>Internet Bonding</h1>
+      <p>Manage your local SOCKS5 proxy and view the available network paths.</p>
+    </header>
+    <div class="grid">
+      <section class="card" aria-labelledby="proxy-heading">
+        <h2 id="proxy-heading">SOCKS5 proxy</h2>
+        <div class="status"><span id="dot" class="dot"></span><span id="status">Loading…</span></div>
+        <div id="address" class="address"></div>
+        <button id="toggle" type="button" disabled>Loading…</button>
+      </section>
+      <section class="card" aria-labelledby="path-heading">
+        <h2 id="path-heading">Network paths <span id="count"></span></h2>
+        <div id="paths" aria-live="polite"></div>
+        <p id="refreshed"></p>
+      </section>
+    </div>
+    <p id="message" role="status"></p>
+    <footer>Configure applications to use the SOCKS5 address shown above. Each connection uses one path; this does not combine link speeds for a single download.</footer>
+  </main>
+  <script>
+    const token = new URLSearchParams(location.search).get("token") || "";
+    history.replaceState(null, "", location.pathname);
+    const status = document.querySelector("#status");
+    const dot = document.querySelector("#dot");
+    const address = document.querySelector("#address");
+    const toggle = document.querySelector("#toggle");
+    const paths = document.querySelector("#paths");
+    const count = document.querySelector("#count");
+    const refreshed = document.querySelector("#refreshed");
+    const message = document.querySelector("#message");
+    let proxyRunning = false;
+
+    function render(state) {
+      proxyRunning = state.proxyRunning;
+      status.textContent = proxyRunning ? "Running" : "Stopped";
+      dot.classList.toggle("running", proxyRunning);
+      address.textContent = `SOCKS5 · ${state.proxyAddress}`;
+      toggle.textContent = proxyRunning ? "Stop proxy" : "Start proxy";
+      toggle.classList.toggle("stop", proxyRunning);
+      toggle.disabled = false;
+      count.textContent = `(${state.paths.length})`;
+      paths.replaceChildren();
+      if (state.paths.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "empty";
+        empty.textContent = "No active IPv4 paths found.";
+        paths.append(empty);
+      } else {
+        for (const path of state.paths) {
+          const row = document.createElement("div");
+          row.className = "path";
+          const name = document.createElement("span");
+          name.textContent = path.interface;
+          const ip = document.createElement("span");
+          ip.textContent = path.sourceIp;
+          row.append(name, ip);
+          paths.append(row);
+        }
+      }
+      refreshed.textContent = state.lastRefreshed
+        ? `Last refreshed: ${new Date(state.lastRefreshed).toLocaleTimeString()}`
+        : "";
+      message.textContent = state.refreshError || "";
+      message.classList.toggle("error", Boolean(state.refreshError));
+    }
+
+    async function loadState() {
+      try {
+        const response = await fetch("/api/state", { cache: "no-store" });
+        if (!response.ok) throw new Error(`Status request failed (${response.status})`);
+        render(await response.json());
+      } catch (error) {
+        message.textContent = error.message;
+        message.classList.add("error");
+      }
+    }
+
+    toggle.addEventListener("click", async () => {
+      toggle.disabled = true;
+      message.textContent = "";
+      try {
+        const action = proxyRunning ? "stop" : "start";
+        const response = await fetch(`/api/proxy/${action}`, {
+          method: "POST",
+          headers: { "X-Internet-Bonding-Token": token }
+        });
+        if (!response.ok) throw new Error(await response.text());
+        render(await response.json());
+      } catch (error) {
+        message.textContent = error.message;
+        message.classList.add("error");
+        toggle.disabled = false;
+      }
+    });
+
+    loadState();
+    window.setInterval(loadState, 2000);
+  </script>
+</body>
+</html>

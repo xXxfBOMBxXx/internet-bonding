@@ -12,6 +12,7 @@ focused on correctness and a clearly stated capability boundary.
   connections between them.
 - Refreshes the interface list every five seconds by default.
 - Resolves SOCKS domain targets locally and forwards TCP traffic bidirectionally.
+- Includes an optional browser dashboard for proxy controls and path status.
 - Builds from the same source on Windows and Linux (including Debian and Zorin OS).
 
 Select the proxy in an application that supports SOCKS5:
@@ -79,10 +80,23 @@ Install Go 1.22 or newer, then run:
 go run ./cmd/bonding
 ```
 
+Start the browser dashboard and open the printed local URL in a browser:
+
+```sh
+go run ./cmd/bonding -gui
+```
+
+The dashboard displays discovered IPv4 paths and lets you start or stop the
+SOCKS5 proxy. It listens only on loopback and uses a per-run access token for
+control requests. Command-line proxy mode remains the default; packaged
+systemd services continue to run without a dashboard.
+
 Optional flags:
 
 ```text
 -listen 127.0.0.1:1080   SOCKS5 listen address (must be loopback)
+-gui                     start the local browser dashboard
+-gui-listen 127.0.0.1:8787 dashboard address (must be loopback)
 -refresh 5s              interface refresh interval
 -version                 print version and exit
 ```
