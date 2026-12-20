@@ -14,17 +14,26 @@ permissions:
 
 jobs:
   test:
-    name: Test and cross-compile
-    runs-on: ubuntu-latest
+    name: Test (${{ matrix.os }}, Go ${{ matrix.go }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        go: [oldstable, stable]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
         with:
-          go-version: "1.22.x"
+          go-version: ${{ matrix.go }}
           cache: true
-      - run: go test -race ./...
+      - name: Check formatting
+        if: runner.os == 'Linux'
+        run: test -z "$(gofmt -l .)"
+      - run: go test ${{ runner.os == 'Linux' && '-race' || '' }} ./...
       - run: go vet ./...
       - name: Cross-compile Windows
+        if: runner.os == 'Linux'
         run: CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -o /tmp/internet-bonding.exe ./cmd/bonding
 
   package:
@@ -32,10 +41,10 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
         with:
-          go-version: "1.22.x"
+          go-version-file: go.mod
           cache: true
       - name: Build release artifacts
         run: |
@@ -65,7 +74,7 @@ jobs:
           test "$(dpkg-deb --field "$artifacts/internet-bonding_${RELEASE_VERSION}_amd64.deb" Architecture)" = "amd64"
           test "$(dpkg-deb --field "$artifacts/internet-bonding_${RELEASE_VERSION}_arm64.deb" Architecture)" = "arm64"
           unzip -t "$artifacts/internet-bonding-v${RELEASE_VERSION}-windows-amd64.zip"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: internet-bonding-release
           path: dist/internet-bonding-v${{ env.RELEASE_VERSION }}/
@@ -79,7 +88,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: internet-bonding-release
           path: dist

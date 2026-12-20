@@ -8,6 +8,12 @@ import (
 	"testing"
 )
 
+func loopbackRequest(method, target string) *http.Request {
+	request := httptest.NewRequest(method, target, nil)
+	request.Host = "127.0.0.1:8787"
+	return request
+}
+
 func TestControllerStartsAndStopsProxy(t *testing.T) {
 	controller := newController("127.0.0.1:0")
 
@@ -63,13 +69,13 @@ func TestDashboardServesUIAndProtectsProxyControls(t *testing.T) {
 	handler := &dashboard{controller: controller, token: "secret-token"}
 
 	uiResponse := httptest.NewRecorder()
-	handler.ServeHTTP(uiResponse, httptest.NewRequest(http.MethodGet, "/", nil))
+	handler.ServeHTTP(uiResponse, loopbackRequest(http.MethodGet, "/"))
 	if uiResponse.Code != http.StatusOK || !strings.Contains(uiResponse.Body.String(), "Internet Bonding") {
 		t.Fatalf("GET / returned status %d and body %q", uiResponse.Code, uiResponse.Body.String())
 	}
 
 	stateResponse := httptest.NewRecorder()
-	handler.ServeHTTP(stateResponse, httptest.NewRequest(http.MethodGet, "/api/state", nil))
+	handler.ServeHTTP(stateResponse, loopbackRequest(http.MethodGet, "/api/state"))
 	var state State
 	if err := json.Unmarshal(stateResponse.Body.Bytes(), &state); err != nil {
 		t.Fatalf("decode state response: %v", err)
@@ -118,5 +124,38 @@ func TestDashboardRejectsNonLoopbackControlOrigin(t *testing.T) {
 	}
 	if handler.controller.snapshot().ProxyRunning {
 		t.Fatal("foreign-origin request started the proxy")
+	}
+}
+
+func TestDashboardRejectsNonLoopbackHostOnEveryRoute(t *testing.T) {
+	handler := &dashboard{controller: newController("127.0.0.1:0"), token: "secret-token"}
+	for _, target := range []string{"/", "/api/state"} {
+		request := httptest.NewRequest(http.MethodGet, target, nil)
+		request.Host = "rebind.example:8787" // DNS rebinding: attacker name resolving to 127.0.0.1
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != http.StatusForbidden {
+			t.Fatalf("GET %s with foreign Host status = %d, want %d", target, response.Code, http.StatusForbidden)
+		}
+	}
+	for _, host := range []string{"localhost:8787", "127.0.0.1:8787", "[::1]:8787"} {
+		request := httptest.NewRequest(http.MethodGet, "/api/state", nil)
+		request.Host = host
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != http.StatusOK {
+			t.Fatalf("GET /api/state with Host %q status = %d, want %d", host, response.Code, http.StatusOK)
+		}
+	}
+}
+
+func TestDashboardSetsSecurityHeaders(t *testing.T) {
+	handler := &dashboard{controller: newController("127.0.0.1:0"), token: "secret-token"}
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, loopbackRequest(http.MethodGet, "/"))
+	for _, header := range []string{"Content-Security-Policy", "X-Content-Type-Options", "X-Frame-Options", "Referrer-Policy"} {
+		if response.Header().Get(header) == "" {
+			t.Errorf("missing %s header", header)
+		}
 	}
 }

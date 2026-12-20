@@ -9,13 +9,27 @@ DynamicUser=yes
 ExecStart=/usr/bin/internet-bonding
 Restart=on-failure
 RestartSec=3
+
+# AF_NETLINK is required: Go's net.Interfaces() reads interfaces over netlink.
+# Without it the service cannot discover any network path.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+# CAP_NET_RAW lets the proxy pin connections to an interface (SO_BINDTODEVICE)
+# on kernels older than 5.7.
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
+
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
+PrivateDevices=yes
 ProtectKernelTunables=yes
+ProtectKernelModules=yes
 ProtectControlGroups=yes
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=multi-user.target
