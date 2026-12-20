@@ -1,3 +1,29 @@
+# Unreleased
+
+## Fixes
+
+- **Debian/Zorin service could not find any network path.** The systemd unit
+  restricted address families without `AF_NETLINK`, which Go needs to list
+  interfaces, so the packaged service ran with zero paths. The unit now allows
+  it (and `CAP_NET_RAW` for interface pinning).
+- Connections are pinned to their interface (`SO_BINDTODEVICE` on Linux,
+  `IP_UNICAST_IF` on Windows) instead of relying on source-address routing.
+- Outbound dials have timeouts; a path that times out or is unreachable fails
+  over to the next one and is tried last for 15 seconds.
+- Virtual interfaces (Docker, bridges, VM adapters, VPN tunnels) are skipped by
+  default; use `-interfaces eth0,wlan0` to choose explicitly.
+- "Stop proxy" in the dashboard now closes active tunnels, not just the listener.
+- SOCKS5 replies report accurate error codes instead of always "general failure".
+- The accept loop survives transient errors; SIGTERM shuts down cleanly.
+- The dashboard rejects non-loopback `Host` headers on every route (DNS
+  rebinding) and sends security headers.
+- Path changes are logged once instead of every refresh interval.
+
+## Toolchain
+
+- Go 1.26 or newer; CI now tests Linux and Windows with the oldest and newest
+  supported Go and uses current GitHub Actions versions.
+
 # Internet Bonding v0.1.2
 
 This experimental release adds a local browser dashboard for controlling the

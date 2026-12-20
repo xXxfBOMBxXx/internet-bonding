@@ -27,6 +27,8 @@ type Config struct {
 	ProxyAddress  string
 	ListenAddress string
 	Refresh       time.Duration
+	// Interfaces optionally restricts the proxy to the named network interfaces.
+	Interfaces []string
 }
 
 type State struct {
@@ -45,7 +47,9 @@ type PathInfo struct {
 type controller struct {
 	mu            sync.RWMutex
 	selector      *bonding.Selector
+	interfaces    []string
 	proxyAddress  string
+	server        *bonding.Server
 	listener      net.Listener
 	serveDone     chan error
 	paths         []PathInfo
@@ -62,7 +66,10 @@ func newController(proxyAddress string) *controller {
 }
 
 func (c *controller) refresh() error {
-	paths, err := bonding.DiscoverPaths()
+	c.mu.RLock()
+	interfaces := c.interfaces
+	c.mu.RUnlock()
+	paths, err := bonding.DiscoverPaths(interfaces)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err != nil {
@@ -97,12 +104,14 @@ func (c *controller) startProxy() error {
 	c.serveDone = done
 	c.proxyAddress = listener.Addr().String()
 	server := bonding.NewServer(c.selector)
+	c.server = server
 	go func() {
 		err := server.Serve(listener)
 		done <- err
 		c.mu.Lock()
 		if c.listener == listener {
 			c.listener = nil
+			c.server = nil
 			c.serveDone = nil
 		}
 		c.mu.Unlock()
@@ -110,21 +119,23 @@ func (c *controller) startProxy() error {
 	return nil
 }
 
+// stopProxy stops accepting clients and closes every active connection.
 func (c *controller) stopProxy() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	listener, done := c.listener, c.serveDone
+	server, listener, done := c.server, c.listener, c.serveDone
 	if listener == nil {
 		return nil
 	}
-	if err := listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-		return fmt.Errorf("close SOCKS5 listener: %w", err)
+	if err := server.Close(); err != nil {
+		return fmt.Errorf("close SOCKS5 proxy: %w", err)
 	}
 	if err := <-done; err != nil {
 		return fmt.Errorf("stop SOCKS5 proxy: %w", err)
 	}
 	if c.listener == listener {
 		c.listener = nil
+		c.server = nil
 		c.serveDone = nil
 	}
 	return nil
@@ -168,6 +179,7 @@ func Run(ctx context.Context, config Config) error {
 	}
 	token := hex.EncodeToString(tokenBytes)
 	controller := newController(config.ProxyAddress)
+	controller.interfaces = config.Interfaces
 	if err := controller.refresh(); err != nil {
 		log.Printf("refresh network paths: %v", err)
 	}
@@ -234,6 +246,12 @@ func validateLoopbackAddress(address string) error {
 }
 
 func (d *dashboard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Reject non-loopback Host headers on every route to block DNS rebinding.
+	if err := checkHost(r.Host); err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
+	setSecurityHeaders(w)
 	switch r.URL.Path {
 	case "/":
 		if r.Method != http.MethodGet {
@@ -274,14 +292,33 @@ func (d *dashboard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (d *dashboard) authorize(r *http.Request) error {
-	host, _, err := net.SplitHostPort(r.Host)
+// checkHost accepts only loopback IPs and "localhost" as the request host.
+func checkHost(hostport string) error {
+	host, _, err := net.SplitHostPort(hostport)
 	if err != nil {
 		return errors.New("invalid request host")
 	}
-	ip := net.ParseIP(host)
-	if ip == nil || !ip.IsLoopback() {
+	if strings.EqualFold(host, "localhost") {
+		return nil
+	}
+	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
 		return errors.New("request host must be loopback")
+	}
+	return nil
+}
+
+func setSecurityHeaders(w http.ResponseWriter) {
+	h := w.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Content-Security-Policy",
+		"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+}
+
+func (d *dashboard) authorize(r *http.Request) error {
+	if err := checkHost(r.Host); err != nil {
+		return err
 	}
 	if origin := r.Header.Get("Origin"); origin != "" {
 		parsed, err := url.Parse(origin)

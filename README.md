@@ -8,8 +8,17 @@ focused on correctness and a clearly stated capability boundary.
 ## What this version does
 
 - Serves SOCKS5 `CONNECT` on `127.0.0.1:1080` (no authentication; loopback only).
-- Discovers active non-loopback IPv4 addresses and round-robins outbound
-  connections between them.
+- Discovers active physical network interfaces (one IPv4 address each; virtual
+  interfaces such as Docker, VM bridges and VPN tunnels are skipped unless you
+  name them with `-interfaces`) and round-robins outbound connections between
+  them.
+- Pins each outbound connection to its interface (`SO_BINDTODEVICE` on Linux,
+  `IP_UNICAST_IF` on Windows) so traffic really leaves through the chosen link
+  instead of the default route.
+- Fails over to the next path when one times out or is unreachable, and tries a
+  failed path last for 15 seconds. Dials time out instead of hanging.
+- Replies with accurate SOCKS5 error codes (network/host unreachable,
+  connection refused, TTL expired).
 - Refreshes the interface list every five seconds by default.
 - Resolves SOCKS domain targets locally and forwards TCP traffic bidirectionally.
 - Includes an optional browser dashboard for proxy controls and path status.
@@ -24,7 +33,7 @@ Port: 1080
 
 ### Windows
 
-Build the portable executable with Go 1.22 or newer:
+Build the portable executable with Go 1.26 or newer:
 
 ```powershell
 New-Item -ItemType Directory -Force .\dist
@@ -74,7 +83,7 @@ address above. Press Ctrl+C to stop it.
 
 ### Run from source
 
-Install Go 1.22 or newer, then run:
+Install Go 1.26 or newer, then run:
 
 ```sh
 go run ./cmd/bonding
@@ -98,6 +107,7 @@ Optional flags:
 -gui                     start the local browser dashboard
 -gui-listen 127.0.0.1:8787 dashboard address (must be loopback)
 -refresh 5s              interface refresh interval
+-interfaces eth0,wlan0   only use these interfaces (default: all physical ones)
 -version                 print version and exit
 ```
 
@@ -127,17 +137,20 @@ with repository access.
 ## Important bonding limitation
 
 This milestone is **multi-path connection balancing, not true link bonding**.
-Each TCP connection uses one selected source IPv4 address; a single download
-connection cannot combine the capacity of multiple links this way. Source
-address binding also relies on the operating system's routing table and is not
-a guarantee that every host will use the intended physical interface.
+Each TCP connection uses one selected interface; a single download connection
+cannot combine the capacity of multiple links this way. Interface pinning is
+implemented on Linux and Windows. On Linux kernels older than 5.7 it needs
+`CAP_NET_RAW` (the packaged service grants it); without it the proxy falls back
+to source-address binding, which depends on the operating system's routing table
+and may not use the intended physical interface. Other platforms use
+source-address binding only.
 
 Increasing the speed of one download requires a compatible remote aggregation
 endpoint and a tunnel protocol that can stripe and reassemble traffic across
 independent paths. Without that endpoint, such as a self-hosted relay under the
 user's control, the client cannot provide genuine single-flow bonding. Future
-milestones should add explicit path pinning and health checks, then a secure,
-documented client/relay protocol before claiming single-flow acceleration.
+milestones should add a secure, documented client/relay protocol before
+claiming single-flow acceleration.
 
 ## Development and CI
 
@@ -145,8 +158,9 @@ documented client/relay protocol before claiming single-flow acceleration.
 make test
 ```
 
-GitHub Actions runs race-enabled tests, static analysis, a Windows
-cross-compile, and builds and verifies the Linux release packages. Pushing a
+GitHub Actions runs tests (race-enabled on Linux) on Linux and Windows with the
+oldest and newest supported Go releases, a formatting check, static analysis, a
+Windows cross-compile, and builds and verifies the Linux release packages. Pushing a
 `v*` tag also publishes the generated release assets automatically.
 The packaged Linux binaries are started in CI and tested with a SOCKS5 echo
 connection over a discovered IPv4 path.
