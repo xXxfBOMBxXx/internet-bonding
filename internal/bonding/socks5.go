@@ -198,6 +198,7 @@ func (s *Server) handle(client net.Conn) error {
 			reply = replyAddressUnsupported
 		}
 		_ = writeReply(client, reply)
+		discardPending(client)
 		return err
 	}
 
@@ -222,6 +223,14 @@ func (s *Server) handle(client net.Conn) error {
 
 	relay(client, upstream)
 	return nil
+}
+
+// discardPending drains request bytes we did not parse before closing. Closing
+// a socket with unread data makes some stacks (Windows) send a reset that can
+// destroy the error reply before the client reads it.
+func discardPending(conn net.Conn) {
+	_ = conn.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+	_, _ = io.Copy(io.Discard, io.LimitReader(conn, 512))
 }
 
 // connect dials destination through each candidate path in turn, starting with
