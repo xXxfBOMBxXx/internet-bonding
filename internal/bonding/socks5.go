@@ -198,6 +198,7 @@ func (s *Server) handle(client net.Conn) error {
 			reply = replyAddressUnsupported
 		}
 		_ = writeReply(client, reply)
+		discardPending(client)
 		return err
 	}
 
@@ -222,6 +223,14 @@ func (s *Server) handle(client net.Conn) error {
 
 	relay(client, upstream)
 	return nil
+}
+
+// discardPending drains request bytes we did not parse before closing. Closing
+// a socket with unread data makes some stacks (Windows) send a reset that can
+// destroy the error reply before the client reads it.
+func discardPending(conn net.Conn) {
+	_ = conn.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+	_, _ = io.Copy(io.Discard, io.LimitReader(conn, 512))
 }
 
 // connect dials destination through each candidate path in turn, starting with
@@ -261,8 +270,8 @@ func isPathError(err error) bool {
 	if errors.As(err, &netErr) && netErr.Timeout() {
 		return true
 	}
-	return errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EADDRNOTAVAIL) ||
-		errors.Is(err, syscall.ENODEV) || errors.Is(err, syscall.EPERM)
+	return errors.Is(err, errnoNetUnreachable) || errors.Is(err, errnoAddrNotAvail) ||
+		errors.Is(err, errnoNoDevice) || errors.Is(err, syscall.EPERM)
 }
 
 // isDestinationError reports errors that every path would hit alike.
@@ -271,18 +280,18 @@ func isDestinationError(err error) bool {
 	if errors.As(err, &dnsErr) && dnsErr.IsNotFound {
 		return true
 	}
-	return errors.Is(err, syscall.ECONNREFUSED)
+	return errors.Is(err, errnoConnRefused)
 }
 
 // replyForError maps a dial error to the closest SOCKS5 reply code.
 func replyForError(err error) byte {
 	var dnsErr *net.DNSError
 	switch {
-	case errors.Is(err, errNoPaths), errors.Is(err, syscall.ENETUNREACH):
+	case errors.Is(err, errNoPaths), errors.Is(err, errnoNetUnreachable):
 		return replyNetworkUnreachable
-	case errors.As(err, &dnsErr) && dnsErr.IsNotFound, errors.Is(err, syscall.EHOSTUNREACH):
+	case errors.As(err, &dnsErr) && dnsErr.IsNotFound, errors.Is(err, errnoHostUnreachable):
 		return replyHostUnreachable
-	case errors.Is(err, syscall.ECONNREFUSED):
+	case errors.Is(err, errnoConnRefused):
 		return replyConnectionRefused
 	case errors.Is(err, context.DeadlineExceeded):
 		return replyTTLExpired
